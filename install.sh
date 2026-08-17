@@ -466,7 +466,9 @@ install_packages() {
   sudo apt-get update
   local packages=(build-essential wget git jq inetutils-ping sshpass rsync postgresql postgresql-contrib libpq-dev git-lfs sendmail redis)
   if [ "$INSTALL_TYPE" = "systemd" ] && [ "$BUILD_GETDCMTAGS_NATIVE" = true ]; then
-    packages+=(cmake libdcmtk-dev)
+    # Ubuntu's DCMTKConfig.cmake propagates -lnsl; libnsl-dev provides the
+    # unversioned libnsl.so linker input (libnsl2 only provides the runtime).
+    packages+=(cmake libdcmtk-dev libnsl-dev)
   fi
   sudo apt-get install -y "${packages[@]}"
   install_python
