@@ -464,8 +464,33 @@ install_python() {
 install_packages() {
   echo "## Installing Linux packages..."
   sudo apt-get update
-  sudo apt-get install -y build-essential wget git jq inetutils-ping sshpass rsync postgresql postgresql-contrib libpq-dev git-lfs sendmail redis
+  local packages=(build-essential wget git jq inetutils-ping sshpass rsync postgresql postgresql-contrib libpq-dev git-lfs sendmail redis)
+  if [ "$INSTALL_TYPE" = "systemd" ] && [ "$BUILD_GETDCMTAGS_NATIVE" = true ]; then
+    packages+=(cmake libdcmtk-dev)
+  fi
+  sudo apt-get install -y "${packages[@]}"
   install_python
+}
+
+build_native_getdcmtags() {
+  if [ "$BUILD_GETDCMTAGS_NATIVE" != true ]; then
+    echo "## Skipping native getdcmtags build."
+    return
+  fi
+
+  echo "## Building getdcmtags against the system DCMTK..."
+  local build_dir
+  build_dir=$(mktemp -d /tmp/mercure-getdcmtags.XXXXXX)
+
+  cmake -S "$MERCURE_SRC/getdcmtags" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$build_dir" --parallel "$(nproc)"
+
+  # Catch binaries that cannot initialize on this host before installing them.
+  "$build_dir/getdcmtags" -h > /dev/null
+
+  sudo install -o "$OWNER" -g "$OWNER" -m 0755 \
+    "$build_dir/getdcmtags" "$MERCURE_BASE/app/bin/getdcmtags"
+  rm -rf -- "$build_dir"
 }
 
 # Pick Python 3.12 (source build on 20.04, deadsnakes on 22.04, system on 24.04)
@@ -597,6 +622,7 @@ systemd_install () {
   install_packages
   install_docker
   install_app_files
+  build_native_getdcmtags
   install_dependencies
   install_postgres
   install_redis
@@ -656,6 +682,7 @@ systemd_update () {
   install_app_files true
   sudo $CP_NOCLOBBER "$MERCURE_SRC"/installation/sudoers/* /etc/sudoers.d/
   install_packages
+  build_native_getdcmtags
   install_dependencies
   if [ ! -f "$CONFIG_PATH"/redis.env ]; then
     echo "REDIS_PASSWORD=$REDIS_PASSWORD" | sudo tee "$CONFIG_PATH"/redis.env > /dev/null
@@ -713,7 +740,7 @@ while getopts ":hy" opt; do
       echo "Usage:"
       echo ""
       echo "    install.sh -h                      Display this help message."
-      echo "    install.sh [-y] systemd [-dmbu]    Install as systemd service."
+      echo "    install.sh [-y] systemd [-dmbug]   Install as systemd service."
       echo "    install.sh [-y] docker  [-dm]      Install with docker-compose."
       echo "    install.sh [-y] nomad              Install as nomad job."
       echo ""
@@ -722,6 +749,7 @@ while getopts ":hy" opt; do
       echo "                      -m               Install Metabase for reporting."
       echo "only for systemd:"
       echo "                      -u               Update installation."
+      echo "                      -g               Build getdcmtags natively."
       echo "only for docker:"
       echo "                      -b               Build containers."
       echo ""
@@ -751,7 +779,8 @@ DOCKER_BUILD=false
 DO_OPERATION="install"
 INSTALL_ORTHANC=false
 INSTALL_METABASE=false
-while getopts ":dbuom" opt; do
+BUILD_GETDCMTAGS_NATIVE=false
+while getopts ":dbuomg" opt; do
   case ${opt} in
     o ) 
       INSTALL_ORTHANC=true
@@ -770,6 +799,13 @@ while getopts ":dbuom" opt; do
         echo "Invalid option for \"$INSTALL_TYPE\": -b" 1>&2
       fi
       DOCKER_BUILD=true
+      ;;
+    g )
+      if [ "$INSTALL_TYPE" != "systemd" ]; then
+        echo "Invalid option for \"$INSTALL_TYPE\": -g" 1>&2
+        exit 1
+      fi
+      BUILD_GETDCMTAGS_NATIVE=true
       ;;
     \? )
       echo "Invalid Option for \"$INSTALL_TYPE\": -$OPTARG" 1>&2

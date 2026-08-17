@@ -7,11 +7,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(DCMTK REQUIRED)
 
 add_executable(getdcmtags main.cpp)
-target_include_directories(getdcmtags PRIVATE ${DCMTK_INCLUDE_DIRS})
 
-# Static linking requires strict dependency order (dependents before dependencies).
-# dcmdata → oflog → ofstd → oficonv → system libs
-target_link_libraries(getdcmtags
-    dcmdata oflog ofstd oficonv
-    z pthread dl
-)
+# Prefer the usage requirements exported by DCMTK. This lets the selected
+# DCMTK build provide its own character-set backend and transitive libraries
+# instead of hard-coding oficonv (or a platform-specific link order) here.
+if(TARGET DCMTK::DCMTK)
+    target_link_libraries(getdcmtags PRIVATE DCMTK::DCMTK)
+else()
+    target_include_directories(getdcmtags PRIVATE ${DCMTK_INCLUDE_DIRS})
+    target_link_libraries(getdcmtags PRIVATE ${DCMTK_LIBRARIES})
+endif()
